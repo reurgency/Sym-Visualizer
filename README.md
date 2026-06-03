@@ -1,7 +1,9 @@
 # 🔗 Sym-Visualizer
 
-Symlinks are a black box. They scatter across your machine — created by apps,
-package managers, dotfile setups, and your past self — and nothing tells you
+![Sym-Visualizer interactive symlink graph with live filtering and folder preset chips](images/Symlink-Visualizer-14s.gif)
+
+Symlinks are a black box. They scatter across your machine. They're created by apps,
+package managers, dotfile setups, and your past self, and nothing tells you
 where they point or which ones have gone stale. **Sym-Visualizer** walks a
 directory tree, finds every symbolic link, and turns it into three artifacts:
 
@@ -9,10 +11,15 @@ directory tree, finds every symbolic link, and turns it into three artifacts:
 |----------|-------------------|
 | `symlinks.md` | Readable report: counts, a **broken-links** section, every link grouped by location |
 | `symlinks.csv` | Flat table for sorting/filtering in a spreadsheet |
-| `symlinks.html` | **Self-contained interactive graph** — drag, zoom, search; no internet needed |
+| `symlinks.html` | **Self-contained interactive graph** — drag, zoom, filter; no internet needed |
 
 In the graph: **blue** = a folder containing symlinks, **green** = an existing
 target, **red** = a broken/missing target. Node size = number of links.
+
+**Filtering:** type in the search box to narrow the graph to matching paths, or
+click a preset chip — **Broken**, **External** (points outside the scanned root),
+or any top-level folder. The folder chips are discovered from your own scan, so
+they reflect *your* machine's layout, not a fixed list.
 
 ## Quick start (standalone)
 
@@ -46,9 +53,11 @@ you see *your* links, not system plumbing. Use `--include-noise` for everything.
 This repo is also a Claude Code plugin + single-plugin marketplace.
 
 ```
-/plugin marketplace add /Users/jeffboothe/c/dev/AI/CC-Plugins-by-reU/Sym-Visualizer
+/plugin marketplace add reurgency/Sym-Visualizer
 /plugin install sym-visualizer@reurgency-plugins
 ```
+
+(Or point the marketplace at a local clone: `/plugin marketplace add ./Sym-Visualizer`.)
 
 Then either:
 
@@ -73,4 +82,4 @@ scripts/
 
 ## License
 
-MIT
+MIT © reUrgency.ai

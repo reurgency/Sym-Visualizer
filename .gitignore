@@ -3,3 +3,6 @@ sym-report/
 *.pyc
 __pycache__/
 .DS_Store
+
+# Large unused source capture (compressed copy lives in Symlink-Visualizer-14s.gif)
+images/Symlink-Visualizer.gif
