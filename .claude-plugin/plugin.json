@@ -1,0 +1,9 @@
+{
+  "name": "sym-visualizer",
+  "version": "0.1.0",
+  "description": "Find every symlink under a folder and turn the black box into a Markdown report, a CSV table, and a self-contained interactive graph of where each link points.",
+  "author": {
+    "name": "reUrgency"
+  },
+  "keywords": ["symlink", "filesystem", "audit", "visualization", "macos", "graph"]
+}

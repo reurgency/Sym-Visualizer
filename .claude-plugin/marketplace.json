@@ -1,0 +1,13 @@
+{
+  "name": "reurgency-plugins",
+  "owner": {
+    "name": "reUrgency"
+  },
+  "plugins": [
+    {
+      "name": "sym-visualizer",
+      "source": "./",
+      "description": "Find and visualize all symlinks under a folder (Markdown + CSV + interactive HTML graph)."
+    }
+  ]
+}

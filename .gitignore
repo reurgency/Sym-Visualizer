@@ -1,0 +1,5 @@
+# Generated reports
+sym-report/
+*.pyc
+__pycache__/
+.DS_Store
