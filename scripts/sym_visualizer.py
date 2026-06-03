@@ -12,7 +12,8 @@ Usage:
                             [--include-noise] [--max-graph N] [--quiet]
 
 Defaults: scans $HOME, excludes machine-generated noise (caches, sandboxes,
-package-manager internals), writes to ./sym-report.
+package-manager internals) using an OS-appropriate exclude set chosen at
+runtime, writes to ./sym-report. Runs on macOS, Linux, and Windows.
 """
 from __future__ import annotations
 
@@ -26,44 +27,85 @@ import sys
 from datetime import datetime, timezone
 
 # Directories that are almost always machine-generated symlink farms, not
-# something a human created or cares to audit. Matched against the full path.
-DEFAULT_EXCLUDES = [
+# something a human created or cares to audit. Patterns are matched against the
+# full path with forward slashes (see is_excluded), so they work on every OS.
+# The set is split into cross-platform noise plus per-OS additions, picked at
+# runtime by default_excludes() — nothing here is specific to the dev's machine.
+_COMMON_EXCLUDES = [
     "*/node_modules/*",
     "*/.git/*",
-    "*/.Trash/*",
-    "*/Library/Containers/*",
-    "*/Library/Caches/*",
-    "*/Library/Group Containers/*",
-    "*/plugin-runtime-deps/*",
-    "*/.bun/install/*",
     "*/.cache/*",
+    "*/.npm/_*",
+    "*/.bun/install/*",
     "*/uv/*",
     "*/.nvm/versions/*",
     "*/.pyenv/versions/*",
     "*/.volta/tools/*",
+    "*/plugin-runtime-deps/*",
+]
+_MACOS_EXCLUDES = [
+    "*/.Trash/*",
+    "*/Library/Containers/*",
+    "*/Library/Caches/*",
+    "*/Library/Group Containers/*",
     "*/.lmstudio/*",
     "*/.hermes/*",
     "*/.langflow/*",
-    "*/.npm/_*",
+]
+_LINUX_EXCLUDES = [
+    "*/.local/share/Trash/*",
+    "*/.var/app/*",      # flatpak per-app data
+    "*/snap/*",          # snap revisions
+]
+_WINDOWS_EXCLUDES = [
+    "*/AppData/Local/Temp/*",
+    "*/AppData/Local/Packages/*",
+    "*/AppData/Local/Microsoft/*",
+    "*/AppData/Roaming/npm-cache/*",
+    "*/[$]Recycle.Bin/*",
 ]
 
-# Directory basenames pruned outright (faster than glob, walk never descends).
-PRUNE_BASENAMES = {"node_modules", ".git", ".Trash"}
+
+def default_excludes(plat: str | None = None) -> list[str]:
+    """Cross-platform noise excludes plus the additions for the current OS."""
+    plat = plat if plat is not None else sys.platform
+    ex = list(_COMMON_EXCLUDES)
+    if plat == "darwin":
+        ex += _MACOS_EXCLUDES
+    elif plat.startswith("win"):
+        ex += _WINDOWS_EXCLUDES
+    else:  # linux, *bsd, and other unixes
+        ex += _LINUX_EXCLUDES
+    return ex
+
+
+def prune_basenames(plat: str | None = None) -> set[str]:
+    """Directory basenames pruned outright (walk never descends into them)."""
+    plat = plat if plat is not None else sys.platform
+    base = {"node_modules", ".git"}
+    if plat == "darwin":
+        base.add(".Trash")
+    elif plat.startswith("win"):
+        base.add("$Recycle.Bin")
+    return base
 
 
 def is_excluded(path: str, excludes: list[str]) -> bool:
-    return any(fnmatch.fnmatch(path, pat) for pat in excludes)
+    # Normalize Windows backslashes so the forward-slash glob patterns match.
+    p = path.replace("\\", "/")
+    return any(fnmatch.fnmatch(p, pat) for pat in excludes)
 
 
 def scan(root: str, excludes: list[str], quiet: bool) -> list[dict]:
     root = os.path.abspath(os.path.expanduser(root))
+    pruned = prune_basenames()
     found: list[dict] = []
     seen = 0
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         # Prune noisy directories in place so os.walk never descends into them.
         dirnames[:] = [
             d for d in dirnames
-            if d not in PRUNE_BASENAMES
+            if d not in pruned
             and not is_excluded(os.path.join(dirpath, d), excludes)
         ]
         # A symlink can be reported as either a "dir" or "file" by walk; check both.
@@ -183,28 +225,33 @@ def build_graph(rows: list[dict], root: str, max_graph: int) -> dict:
     nodes: dict[str, dict] = {}
     links: list[dict] = []
     home = os.path.expanduser("~")
+    group_counts: dict[str, int] = {}
 
     def disp(p):
         return p.replace(home, "~")
 
-    def node_for(path: str, kind: str, broken: bool = False) -> str:
+    def node_for(path: str, kind: str, broken: bool = False, group: str = "") -> str:
         nid = f"{kind}:{path}"
         n = nodes.get(nid)
         if n is None:
             label = os.path.basename(path.rstrip("/")) or path
             nodes[nid] = {
                 "id": nid, "label": label, "full": disp(path),
-                "kind": kind, "broken": broken, "count": 1,
+                "kind": kind, "broken": broken, "count": 1, "group": group,
             }
         else:
             n["count"] += 1
             if broken:
                 n["broken"] = True
+            if group and not n.get("group"):
+                n["group"] = group
         return nid
 
     for r in capped:
         src_dir = os.path.dirname(r["path"])
-        s = node_for(src_dir, "source")
+        rel = os.path.relpath(src_dir, root)
+        grp = "(root)" if rel == "." or rel.startswith("..") else rel.split(os.sep)[0]
+        s = node_for(src_dir, "source", group=grp)
         if r["target_resolved"]:
             tdir = r["target_resolved"] if r["target_type"] == "dir" else os.path.dirname(r["target_resolved"])
             t = node_for(tdir or r["target_resolved"], "target", broken=(r["status"] == "broken"))
@@ -212,8 +259,15 @@ def build_graph(rows: list[dict], root: str, max_graph: int) -> dict:
             t = node_for("(unresolved)", "target", broken=True)
         links.append({"source": s, "target": t,
                       "broken": r["status"] == "broken",
+                      "scope": r["scope"],
                       "name": os.path.basename(r["path"])})
-    return {"nodes": list(nodes.values()), "links": links,
+        group_counts[grp] = group_counts.get(grp, 0) + 1
+
+    groups = sorted(
+        ({"name": k, "count": v} for k, v in group_counts.items()),
+        key=lambda d: (-d["count"], d["name"].lower()),
+    )
+    return {"nodes": list(nodes.values()), "links": links, "groups": groups,
             "capped": len(capped) < len(rows), "shown": len(capped), "total": len(rows)}
 
 
@@ -234,6 +288,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   #bar .stat b { color:#e6e6e6; }
   #search { margin-left:auto; background:#0f1419; border:1px solid #2a3038; color:#e6e6e6;
             padding:6px 10px; border-radius:6px; width:240px; font-size:13px; }
+  #presets { position:fixed; top:54px; left:0; right:0; display:flex; gap:6px; flex-wrap:wrap;
+             align-items:center; padding:8px 16px; background:#12171ee6; border-bottom:1px solid #2a3038;
+             z-index:9; }
+  #presets .lbl { font-size:11px; color:#6b7280; margin-right:2px; text-transform:uppercase; letter-spacing:.04em; }
+  .chip { font-size:12px; padding:4px 10px; border-radius:999px; cursor:pointer; user-select:none;
+          background:#0f1419; border:1px solid #2a3038; color:#9aa4b2; white-space:nowrap; }
+  .chip:hover { border-color:#3d6fb0; color:#e6e6e6; }
+  .chip.active { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  .chip .c { opacity:.6; margin-left:4px; }
   #legend { position:fixed; bottom:12px; left:12px; background:#161b22cc; border:1px solid #2a3038;
             border-radius:8px; padding:10px 12px; font-size:12px; z-index:10; }
   #legend div { display:flex; align-items:center; gap:8px; margin:3px 0; }
@@ -250,16 +313,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <span class="stat"><b>__TOTAL__</b> links</span>
   <span class="stat"><b id="brokenCount">0</b> broken</span>
   <span class="stat" id="capNote"></span>
-  <input id="search" placeholder="Filter by name/path…">
+  <span class="stat"><b id="filterCount"></b></span>
+  <input id="search" placeholder="Filter nodes by name or path…">
 </div>
+<div id="presets"></div>
 <div id="legend">
   <div><span class="dot" style="background:#4ea1ff"></span> folder containing symlinks</div>
   <div><span class="dot" style="background:#7ee787"></span> link target (exists)</div>
   <div><span class="dot" style="background:#f85149"></span> broken / missing target</div>
   <div style="margin-top:6px;color:#9aa4b2">node size = number of links · scroll to zoom · drag nodes</div>
+  <div style="margin-top:6px;color:#6b7280">Self-contained · works offline</div>
 </div>
 <div id="tip"></div>
-<div class="hint">Self-contained · works offline</div>
+<div class="hint">created by reUrgency.ai</div>
 <svg id="g"></svg>
 <script>
 const DATA = __DATA__;
@@ -325,10 +391,60 @@ addEventListener('mousemove', e=>{ if(drag){ drag.x=(e.clientX-ox)/scale; drag.y
   else if(panning){ ox+=e.clientX-px; oy+=e.clientY-py; px=e.clientX; py=e.clientY; apply(); } });
 addEventListener('mouseup', ()=>{ if(drag){drag.fixed=false; drag=null;} panning=false; svg.style.cursor='grab'; });
 
-// search highlight
-document.getElementById('search').addEventListener('input', e=>{ const q=e.target.value.toLowerCase();
-  nodes.forEach((n,i)=>{ const hit=!q || n.full.toLowerCase().includes(q) || n.label.toLowerCase().includes(q);
-    nEls[i].setAttribute('opacity', hit?1:0.12); }); });
+// ---- filtering: free-text query + preset chips (hides non-matching nodes & their links) ----
+const searchEl = document.getElementById('search');
+const filterCountEl = document.getElementById('filterCount');
+const presetsEl = document.getElementById('presets');
+let activePreset = 'all';
+let query = '';
+
+function presetPassLink(l){
+  if (activePreset === 'all') return true;
+  if (activePreset === 'broken') return l.broken;
+  if (activePreset === 'external') return l.scope === 'external';
+  if (activePreset.slice(0,6) === 'group:') return l.s.group === activePreset.slice(6);
+  return true;
+}
+function textPassLink(l){
+  if (!query) return true;
+  return l.s.full.toLowerCase().includes(query) || l.t.full.toLowerCase().includes(query)
+      || (l.name||'').toLowerCase().includes(query)
+      || l.s.label.toLowerCase().includes(query) || l.t.label.toLowerCase().includes(query);
+}
+function applyFilter(){
+  const vis = new Set();
+  for (let i=0;i<links.length;i++){
+    const show = presetPassLink(links[i]) && textPassLink(links[i]);
+    lEls[i].style.display = show ? '' : 'none';
+    if (show){ vis.add(links[i].s.id); vis.add(links[i].t.id); }
+  }
+  for (let i=0;i<nodes.length;i++){ nEls[i].style.display = vis.has(nodes[i].id) ? '' : 'none'; }
+  filterCountEl.textContent = vis.size===nodes.length ? '' : (vis.size+' / '+nodes.length+' nodes');
+}
+
+// build preset chips: fixed filters first, then top-level folders by link count
+function makeChip(label, key, count){
+  const c = document.createElement('span');
+  c.className = 'chip' + (key===activePreset ? ' active' : '');
+  c.dataset.key = key;
+  c.innerHTML = label + (count!=null ? ' <span class="c">'+count+'</span>' : '');
+  c.addEventListener('click', () => {
+    activePreset = (activePreset === key && key !== 'all') ? 'all' : key;
+    presetsEl.querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x.dataset.key === activePreset));
+    applyFilter();
+  });
+  presetsEl.appendChild(c);
+}
+const lbl = document.createElement('span'); lbl.className='lbl'; lbl.textContent='Filter:'; presetsEl.appendChild(lbl);
+makeChip('All', 'all');
+const nBroken = links.filter(l=>l.broken).length;
+if (nBroken) makeChip('⚠ Broken', 'broken', nBroken);
+const nExt = links.filter(l=>l.scope==='external').length;
+if (nExt) makeChip('↗ External', 'external', nExt);
+(DATA.groups||[]).slice(0,12).forEach(g => makeChip('📁 '+g.name, 'group:'+g.name, g.count));
+
+searchEl.addEventListener('input', e => { query = e.target.value.toLowerCase().trim(); applyFilter(); });
+applyFilter();
 addEventListener('resize', ()=>{ W=innerWidth; H=innerHeight; });
 </script></body></html>"""
 
@@ -355,7 +471,7 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     root = os.path.abspath(os.path.expanduser(a.root))
-    excludes = list(a.exclude) + ([] if a.include_noise else DEFAULT_EXCLUDES)
+    excludes = list(a.exclude) + ([] if a.include_noise else default_excludes())
     ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
     if not a.quiet:
