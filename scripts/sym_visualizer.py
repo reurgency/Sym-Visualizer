@@ -458,7 +458,26 @@ def write_html(graph: dict, path: str, root: str) -> None:
         f.write(out)
 
 
+def _force_utf8_streams() -> None:
+    """Write console output as UTF-8 regardless of the platform code page.
+
+    The summary uses non-ASCII glyphs (✓, →). On a legacy Windows console the
+    default CP1252 stdout can't encode those and print() raises
+    UnicodeEncodeError. Reconfiguring to UTF-8 with errors="replace" keeps the
+    glyphs on capable terminals and degrades gracefully elsewhere instead of
+    crashing — the same effect as setting PYTHONUTF8=1, but automatic.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)  # Python 3.7+
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv=None):
+    _force_utf8_streams()
     p = argparse.ArgumentParser(description="Find and visualize symlinks under a root.")
     p.add_argument("--root", default="~", help="Directory to scan (default: $HOME)")
     p.add_argument("--out", default="./sym-report", help="Output directory")
