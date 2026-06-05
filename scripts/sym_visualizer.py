@@ -24,7 +24,9 @@ import html
 import json
 import os
 import sys
+import webbrowser
 from datetime import datetime, timezone
+from pathlib import Path
 
 # Directories that are almost always machine-generated symlink farms, not
 # something a human created or cares to audit. Patterns are matched against the
@@ -476,6 +478,22 @@ def _force_utf8_streams() -> None:
                 pass
 
 
+def open_in_browser(path: str) -> bool:
+    """Open a local file in the default browser on any OS.
+
+    webbrowser.open works on Windows, macOS, and Linux, so we don't have to
+    shell out to the platform-specific opener (`open` on macOS, `start` on
+    Windows, `xdg-open` on Linux). A file:// URI built via Path.as_uri()
+    handles spaces and Windows drive letters correctly. Returns False if no
+    browser could be launched so the caller can fall back to a printed path.
+    """
+    try:
+        uri = Path(path).resolve().as_uri()
+        return webbrowser.open(uri)
+    except (OSError, ValueError):
+        return False
+
+
 def main(argv=None):
     _force_utf8_streams()
     p = argparse.ArgumentParser(description="Find and visualize symlinks under a root.")
@@ -486,6 +504,8 @@ def main(argv=None):
                    help="Disable the default noise excludes (scan everything)")
     p.add_argument("--max-graph", type=int, default=4000,
                    help="Max symlinks fed into the HTML graph (default 4000)")
+    p.add_argument("--open", dest="open_html", action="store_true",
+                   help="Open the HTML graph in the default browser when done")
     p.add_argument("--quiet", action="store_true")
     a = p.parse_args(argv)
 
@@ -504,10 +524,17 @@ def main(argv=None):
     write_html(build_graph(rows, root, a.max_graph), os.path.join(out, "symlinks.html"), root)
 
     broken = sum(1 for r in rows if r["status"] == "broken")
+    html_path = os.path.join(out, "symlinks.html")
     print(f"\n✓ {len(rows)} symlinks ({broken} broken) → {out}")
     print(f"  • {os.path.join(out, 'symlinks.md')}")
     print(f"  • {os.path.join(out, 'symlinks.csv')}")
-    print(f"  • {os.path.join(out, 'symlinks.html')}  (open in a browser)")
+    print(f"  • {html_path}  (open in a browser)")
+
+    if a.open_html:
+        if open_in_browser(html_path):
+            print(f"\n  ↗ opened {html_path} in your browser")
+        else:
+            print(f"\n  (couldn't auto-open a browser — open {html_path} manually)")
     return 0
 
 
