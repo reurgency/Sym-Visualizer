@@ -53,11 +53,11 @@ you see *your* links, not system plumbing. Use `--include-noise` for everything.
 This repo is also a Claude Code plugin + single-plugin marketplace.
 
 ```
-/plugin marketplace add reurgency/Sym-Visualizer
-/plugin install sym-visualizer@reurgency-plugins
+/plugin marketplace add reurgency/marketplace
+/plugin install sym-visualizer@reurgency
 ```
 
-(Or point the marketplace at a local clone: `/plugin marketplace add ./Sym-Visualizer`.)
+(Local dev: `/plugin marketplace add ./Sym-Visualizer` → `/plugin install sym-visualizer@sym-visualizer` — the repo's own `marketplace.json` is a standalone fallback.)
 
 Then either:
 

@@ -1,7 +1,9 @@
 {
-  "name": "reurgency-plugins",
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "sym-visualizer",
   "owner": {
-    "name": "reUrgency"
+    "name": "reUrgency",
+    "email": "jeff.boothe@reurgency.com"
   },
   "plugins": [
     {
